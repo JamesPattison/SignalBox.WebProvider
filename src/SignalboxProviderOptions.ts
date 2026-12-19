@@ -16,6 +16,11 @@ export interface SignalboxProviderOptions {
   storage?: Storage | null;
   /** The `fetch` to use. Default the global `fetch`. */
   fetch?: typeof fetch;
+  /**
+   * Listen to the API's change stream and evaluate again the moment flags change. Default `false`. Polling stays on as
+   * the fallback, so set `pollIntervalMs` longer (for example 30,000). The stream is closed while the tab is hidden.
+   */
+  streaming?: boolean;
   /** Where to watch tab visibility. Default `document`; `null` turns refresh-on-focus off. */
   document?: VisibilitySource | null;
 }

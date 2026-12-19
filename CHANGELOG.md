@@ -6,6 +6,12 @@ All notable changes to `@pattisoft/signalbox-web-provider` are recorded here. Th
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
+### Added
+
+- #0003 `streaming` option (default `false`): keeps a change stream open to `GET /client/v1/stream` and fetches as soon as a flag changes. Reconnects with backoff from 1 s to 30 s, reconnects after 45 s of silence, stops on `401`/`403`, closes while the tab is hidden, and never changes the provider's status. Polling stays on as the fallback.
+
 ## [0.1.0] - 2026-12-19
 
 ### Added

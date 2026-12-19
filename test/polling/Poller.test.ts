@@ -121,3 +121,47 @@ describe('Poller', () => {
     expect(run).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('Poller triggered during a run', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('triggerNow_whileRunInFlight_shouldRunOnceMoreAfterIt', async () => {
+    // Arrange
+    const poller = new Poller(IntervalMs);
+    let finish: () => void = () => undefined;
+    const run = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    poller.start(run);
+    await vi.advanceTimersByTimeAsync(IntervalMs);
+
+    // Act
+    poller.triggerNow();
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Assert
+    expect(run).toHaveBeenCalledTimes(2);
+    poller.stop();
+  });
+
+  it('triggerNow_twiceWhileInFlight_shouldRunOnlyOnceMore', async () => {
+    // Arrange
+    const poller = new Poller(IntervalMs);
+    const finishers: (() => void)[] = [];
+    const run = vi.fn(() => new Promise<void>((resolve) => { finishers.push(resolve); }));
+    poller.start(run);
+    await vi.advanceTimersByTimeAsync(IntervalMs);
+
+    // Act
+    poller.triggerNow();
+    poller.triggerNow();
+    finishers.shift()?.();
+    await vi.advanceTimersByTimeAsync(0);
+    finishers.shift()?.();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Assert
+    expect(run).toHaveBeenCalledTimes(2);
+    poller.stop();
+  });
+});

@@ -7,6 +7,7 @@ export class Poller {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private generation = 0;
   private inFlight = false;
+  private pending = false;
 
   constructor(private readonly intervalMs: number) {}
 
@@ -23,12 +24,21 @@ export class Poller {
     this.timer = undefined;
     this.run = null;
     this.inFlight = false;
+    this.pending = false;
     this.generation += 1;
   }
 
-  /** Runs now, unless stopped or a run is already in flight; the interval restarts afterwards. */
+  /**
+   * Runs now and restarts the interval afterwards. During a run in flight it asks for one more run straight after
+   * that one (however often it is called), so a change announced mid-poll is never missed. Does nothing when stopped.
+   */
   triggerNow(): void {
-    if (this.run === null || this.inFlight) {
+    if (this.run === null) {
+      return;
+    }
+
+    if (this.inFlight) {
+      this.pending = true;
       return;
     }
 
@@ -48,9 +58,17 @@ export class Poller {
 
     this.inFlight = true;
     await run().catch(() => undefined);
-    if (generation === this.generation) {
-      this.inFlight = false;
-      this.schedule(generation);
+    if (generation !== this.generation) {
+      return;
     }
+
+    this.inFlight = false;
+    if (this.pending) {
+      this.pending = false;
+      void this.execute(generation);
+      return;
+    }
+
+    this.schedule(generation);
   }
 }

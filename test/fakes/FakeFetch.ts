@@ -1,3 +1,5 @@
+import type { FakeEventStream } from './FakeEventStream.js';
+
 /** One request the fake received. */
 export interface RecordedRequest {
   /** The requested URL. */
@@ -9,16 +11,21 @@ export interface RecordedRequest {
 /** What the fake does for one call: answer, fail, or wait until released or aborted. */
 type Reply = (signal: AbortSignal | undefined) => Promise<Response>;
 
-/** A `fetch` that records calls and plays back queued replies in order. */
+/**
+ * A `fetch` that records calls and plays back queued replies in order. Calls to the change stream
+ * (`…/client/v1/stream`) take their replies from a queue of their own, so they can interleave with evaluate calls.
+ */
 export class FakeFetch {
   /** Every call, in order. */
   readonly requests: RecordedRequest[] = [];
   private readonly replies: Reply[] = [];
+  private readonly streamReplies: Reply[] = [];
 
   /** The function to inject as `fetch`. */
   readonly fetch: typeof fetch = (input, init = {}) => {
     this.requests.push({ url: input instanceof Request ? input.url : String(input), init });
-    const reply = this.replies.shift();
+    const queue = String(input instanceof Request ? input.url : input).endsWith('/client/v1/stream') ? this.streamReplies : this.replies;
+    const reply = queue.shift();
     if (reply === undefined) {
       return Promise.reject(new TypeError('FakeFetch: no reply queued'));
     }
@@ -34,6 +41,34 @@ export class FakeFetch {
   /** Queues a response with no body (304, or an error with a non-JSON body). */
   empty(status: number, headers: Record<string, string> = {}, text: string | null = null): this {
     return this.respond(new Response(text, { status, headers }));
+  }
+
+  /** Queues an event-stream response the test controls, for the next change-stream call. */
+  stream(eventStream: FakeEventStream): this {
+    this.streamReplies.push((signal) => eventStream.open(signal));
+    return this;
+  }
+
+  /** Queues a bodiless status for the next change-stream call. */
+  streamStatus(status: number): this {
+    this.streamReplies.push(() => Promise.resolve(new Response(null, { status })));
+    return this;
+  }
+
+  /** Queues a network failure for the next change-stream call. */
+  streamNetworkError(): this {
+    this.streamReplies.push(() => Promise.reject(new TypeError('Failed to fetch')));
+    return this;
+  }
+
+  /** The calls made to the change stream. */
+  get streamRequests(): RecordedRequest[] {
+    return this.requests.filter((request) => request.url.endsWith('/client/v1/stream'));
+  }
+
+  /** The calls made to evaluate. */
+  get evaluateRequests(): RecordedRequest[] {
+    return this.requests.filter((request) => request.url.endsWith('/client/v1/evaluate'));
   }
 
   /** Queues a network failure. */

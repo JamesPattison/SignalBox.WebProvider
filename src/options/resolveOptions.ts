@@ -21,6 +21,7 @@ export function resolveOptions(options: SignalboxProviderOptions): ResolvedOptio
     cacheNamespace: requireText(options.cacheNamespace ?? 'signalbox', 'cacheNamespace'),
     storage: options.storage === undefined ? defaultStorage() : options.storage,
     fetch: options.fetch ?? defaultFetch(),
+    streaming: options.streaming === true,
     document: options.document === undefined ? defaultDocument() : options.document,
   };
 }

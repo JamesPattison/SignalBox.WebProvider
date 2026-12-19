@@ -13,6 +13,7 @@ import { changedFlagKeys } from './resolution/changedFlagKeys.js';
 import type { FlagType } from './resolution/FlagType.js';
 import { resolveFlag } from './resolution/resolveFlag.js';
 import type { SignalboxProviderOptions } from './SignalboxProviderOptions.js';
+import { ChangeStream } from './streaming/ChangeStream.js';
 
 /** The message of the error raised when neither the API nor the cache has values for the context. */
 const UnavailableMessage = 'Signalbox: flags unavailable';
@@ -32,6 +33,7 @@ export class SignalboxWebProvider implements Provider {
   private readonly cache: FlagCache;
   private readonly poller: Poller;
   private readonly visibility: VisibilitySource | null;
+  private readonly stream: ChangeStream | null;
   private readonly cacheScope: string;
   private current = new ContextSession({});
   private health: Health = 'ok';
@@ -44,12 +46,17 @@ export class SignalboxWebProvider implements Provider {
     this.poller = new Poller(resolved.pollIntervalMs);
     this.visibility = resolved.document;
     this.cacheScope = `${resolved.baseUrl}\n${resolved.clientKey}`;
+    this.stream = resolved.streaming ? this.createStream(resolved.baseUrl, resolved.clientKey, resolved.fetch) : null;
   }
 
   /** Serves cached values at once, then the API's; rejects only when neither has values for the context. */
   async initialize(context: EvaluationContext = {}): Promise<void> {
     this.stopWatching();
-    this.stopWatching = watchVisibility(this.visibility, () => { this.poller.triggerNow(); });
+    this.stopWatching = watchVisibility(this.visibility, () => { this.onVisible(); }, () => { this.stream?.stop(); });
+    if (this.visibility === null || this.visibility.visibilityState === 'visible') {
+      this.stream?.start();
+    }
+
     await this.switchTo(context);
   }
 
@@ -58,8 +65,9 @@ export class SignalboxWebProvider implements Provider {
     await this.switchTo(newContext);
   }
 
-  /** Stops polling and watching, and cancels any request in flight. */
+  /** Stops polling, streaming and watching, and cancels any request in flight. */
   onClose(): Promise<void> {
+    this.stream?.stop();
     this.endSession();
     this.stopWatching();
     this.stopWatching = () => undefined;
@@ -80,6 +88,17 @@ export class SignalboxWebProvider implements Provider {
 
   resolveObjectEvaluation<T extends JsonValue>(flagKey: string, defaultValue: T): ResolutionDetails<T> {
     return this.resolve(flagKey, defaultValue, 'object');
+  }
+
+  /** The stream only ever asks for a poll: values still come from evaluate, and its problems never change status. */
+  private createStream(baseUrl: string, clientKey: string, fetchFn: typeof fetch): ChangeStream {
+    const pollNow = (): void => { this.poller.triggerNow(); };
+    return new ChangeStream(`${baseUrl}/client/v1/stream`, clientKey, fetchFn, { onChange: pollNow, onReconnected: pollNow });
+  }
+
+  private onVisible(): void {
+    this.poller.triggerNow();
+    this.stream?.start();
   }
 
   private resolve<T extends JsonValue>(flagKey: string, defaultValue: T, type: FlagType): ResolutionDetails<T> {

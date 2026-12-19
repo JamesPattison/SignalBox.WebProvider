@@ -16,6 +16,8 @@ export interface ResolvedOptions {
   storage: Storage | null;
   /** The fetch function. */
   fetch: typeof fetch;
+  /** Whether to listen to the change stream. */
+  streaming: boolean;
   /** The visibility source, or null for none. */
   document: VisibilitySource | null;
 }

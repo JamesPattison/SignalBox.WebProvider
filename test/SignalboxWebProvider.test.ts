@@ -5,6 +5,7 @@ import { SignalboxWebProvider } from '../src/SignalboxWebProvider.js';
 import type { SignalboxProviderOptions } from '../src/SignalboxProviderOptions.js';
 import { AliceContext, BobContext, DemoClientKey, LocalApiUrl } from './fakes/Contexts.js';
 import { FakeDocument } from './fakes/FakeDocument.js';
+import { FakeEventStream } from './fakes/FakeEventStream.js';
 import { FakeFetch } from './fakes/FakeFetch.js';
 import { MemoryStorage } from './fakes/MemoryStorage.js';
 
@@ -530,5 +531,213 @@ describe('SignalboxWebProvider', () => {
       // Assert
       expect(result).toEqual({ value: { primary: '#036' }, variant: 'navy', reason: 'FALLTHROUGH' });
     });
+  });
+});
+
+describe('SignalboxWebProvider streaming', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** Long enough that no timed poll happens during a test, so every poll seen was triggered by the stream. */
+  const NoTimedPoll = 600_000;
+
+  it('streaming_off_shouldNotOpenStream', async () => {
+    // Arrange
+    const { fake, provider } = rig();
+    fake.json(200, checkoutBody(false));
+
+    // Act
+    await provider.initialize(AliceContext);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Assert
+    expect(fake.streamRequests).toHaveLength(0);
+    await provider.onClose();
+  });
+
+  it('streaming_on_shouldOpenStreamWithKeyHeader', async () => {
+    // Arrange
+    const { fake, provider } = rig({ streaming: true, pollIntervalMs: NoTimedPoll });
+    fake.stream(new FakeEventStream()).json(200, checkoutBody(false));
+
+    // Act
+    await provider.initialize(AliceContext);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Assert
+    expect(fake.streamRequests).toHaveLength(1);
+    expect(fake.streamRequests[0]?.url).toBe('http://localhost:5080/client/v1/stream');
+    expect(new Headers(fake.streamRequests[0]?.init.headers).get('X-Client-Key')).toBe(DemoClientKey);
+    await provider.onClose();
+  });
+
+  it('streaming_onChanged_shouldPollAtOnce', async () => {
+    // Arrange
+    const events = new FakeEventStream();
+    const { fake, provider } = rig({ streaming: true, pollIntervalMs: NoTimedPoll });
+    fake.stream(events).json(200, checkoutBody(false)).json(200, checkoutBody(true, 2));
+    await provider.initialize(AliceContext);
+    events.event('ready', '{"version":1}');
+
+    // Act
+    events.event('changed', '{"version":2}');
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Assert
+    expect(fake.evaluateRequests).toHaveLength(2);
+    expect(checkout(provider).value).toBe(true);
+    await provider.onClose();
+  });
+
+  it('streaming_onChangedDuringPoll_shouldPollAgainAfter', async () => {
+    // Arrange
+    const events = new FakeEventStream();
+    const { fake, provider } = rig({ streaming: true, pollIntervalMs: NoTimedPoll });
+    fake.stream(events).json(200, checkoutBody(false));
+    const releaseSecond = fake.held();
+    fake.json(200, checkoutBody(true, 3));
+    await provider.initialize(AliceContext);
+    events.event('changed', '{"version":2}');
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Act
+    events.event('changed', '{"version":3}');
+    await vi.advanceTimersByTimeAsync(0);
+    releaseSecond(new Response(JSON.stringify(checkoutBody(false, 2)), { status: 200 }));
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Assert
+    expect(fake.evaluateRequests).toHaveLength(3);
+    expect(checkout(provider).value).toBe(true);
+    await provider.onClose();
+  });
+
+  it('streaming_whenTabHidden_shouldCloseStreamAndReopenWhenVisible', async () => {
+    // Arrange
+    const first = new FakeEventStream();
+    const { fake, provider, document } = rig({ streaming: true, pollIntervalMs: NoTimedPoll });
+    fake.stream(first).stream(new FakeEventStream()).json(200, checkoutBody(false)).empty(304);
+    await provider.initialize(AliceContext);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Act
+    document.hide();
+    await vi.advanceTimersByTimeAsync(0);
+    const whileHidden = fake.streamRequests.length;
+    document.show();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Assert
+    expect(first.aborted).toBe(true);
+    expect(whileHidden).toBe(1);
+    expect(fake.streamRequests).toHaveLength(2);
+    expect(fake.evaluateRequests).toHaveLength(2);
+    await provider.onClose();
+  });
+
+  it('streaming_whenTabStartsHidden_shouldNotOpenStreamUntilVisible', async () => {
+    // Arrange
+    const { fake, provider, document } = rig({ streaming: true, pollIntervalMs: NoTimedPoll });
+    fake.stream(new FakeEventStream()).json(200, checkoutBody(false)).empty(304);
+    document.visibilityState = 'hidden';
+
+    // Act
+    await provider.initialize(AliceContext);
+    await vi.advanceTimersByTimeAsync(0);
+    const whileHidden = fake.streamRequests.length;
+    document.show();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Assert
+    expect(whileHidden).toBe(0);
+    expect(fake.streamRequests).toHaveLength(1);
+    await provider.onClose();
+  });
+
+  it('streaming_withNoDataFor45s_shouldReconnect', async () => {
+    // Arrange
+    const first = new FakeEventStream();
+    const { fake, provider } = rig({ streaming: true, pollIntervalMs: NoTimedPoll });
+    fake.stream(first).stream(new FakeEventStream()).json(200, checkoutBody(false));
+    await provider.initialize(AliceContext);
+    first.event('ready', '{"version":1}');
+
+    // Act
+    await vi.advanceTimersByTimeAsync(45_000 + 1_000);
+
+    // Assert
+    expect(first.aborted).toBe(true);
+    expect(fake.streamRequests).toHaveLength(2);
+    await provider.onClose();
+  });
+
+  it('streaming_on401_shouldStopStreamingAndKeepPolling', async () => {
+    // Arrange
+    const { fake, provider } = rig({ streaming: true });
+    fake.streamStatus(401).json(200, checkoutBody(false)).empty(304).empty(304);
+
+    // Act
+    await provider.initialize(AliceContext);
+    await vi.advanceTimersByTimeAsync(PollMs * 2);
+
+    // Assert
+    expect(fake.streamRequests).toHaveLength(1);
+    expect(fake.evaluateRequests).toHaveLength(3);
+    await provider.onClose();
+  });
+
+  it('streaming_whenStreamEnds_shouldReconnectWithBackoffAndPoll', async () => {
+    // Arrange
+    const first = new FakeEventStream();
+    const second = new FakeEventStream();
+    const { fake, provider } = rig({ streaming: true, pollIntervalMs: NoTimedPoll });
+    fake.stream(first).stream(second).json(200, checkoutBody(false)).empty(304);
+    await provider.initialize(AliceContext);
+    first.event('ready', '{"version":1}');
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Act
+    first.end();
+    await vi.advanceTimersByTimeAsync(1_000);
+    second.event('ready', '{"version":1}');
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Assert
+    expect(fake.streamRequests).toHaveLength(2);
+    expect(fake.evaluateRequests).toHaveLength(2);
+    await provider.onClose();
+  });
+
+  it('streaming_streamFailure_shouldNotChangeProviderStatus', async () => {
+    // Arrange
+    const { fake, provider } = rig({ streaming: true, pollIntervalMs: NoTimedPoll });
+    fake.streamNetworkError().streamNetworkError().json(200, checkoutBody(false));
+    const seen = recordEvents(provider);
+
+    // Act
+    await provider.initialize(AliceContext);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    // Assert
+    expect(seen.stale).toBe(0);
+    expect(checkout(provider).reason).not.toBe('ERROR');
+    await provider.onClose();
+  });
+
+  it('onClose_shouldStopStream', async () => {
+    // Arrange
+    const events = new FakeEventStream();
+    const { fake, provider } = rig({ streaming: true, pollIntervalMs: NoTimedPoll });
+    fake.stream(events).json(200, checkoutBody(false));
+    await provider.initialize(AliceContext);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Act
+    await provider.onClose();
+    await vi.advanceTimersByTimeAsync(120_000);
+
+    // Assert
+    expect(events.aborted).toBe(true);
+    expect(fake.streamRequests).toHaveLength(1);
   });
 });

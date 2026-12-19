@@ -2,6 +2,7 @@ import { OpenFeature, ProviderEvents, ProviderStatus } from '@openfeature/web-sd
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SignalboxWebProvider } from '../../src/index.js';
 import { AliceContext, BobContext, DemoClientKey, LocalApiUrl } from '../fakes/Contexts.js';
+import { FakeEventStream } from '../fakes/FakeEventStream.js';
 import { FakeFetch } from '../fakes/FakeFetch.js';
 import { MemoryStorage } from '../fakes/MemoryStorage.js';
 
@@ -118,5 +119,27 @@ describe('SignalboxWebProvider through the OpenFeature web SDK', () => {
     const client = OpenFeature.getClient();
     expect(client.providerStatus).toBe(ProviderStatus.STALE);
     expect(client.getBooleanDetails(CheckoutFlagKey, false)).toMatchObject({ value: true, reason: 'CACHED' });
+  });
+
+  it('openFeature_withStreaming_changedEvent_shouldEmitConfigurationChanged', async () => {
+    // Arrange
+    const events = new FakeEventStream();
+    const fake = new FakeFetch().stream(events).json(200, checkoutBody(false)).json(200, checkoutBody(true));
+    const provider = new SignalboxWebProvider({
+      baseUrl: LocalApiUrl, clientKey: DemoClientKey, pollIntervalMs: 600_000, storage: new MemoryStorage(), fetch: fake.fetch, document: null, streaming: true,
+    });
+    await OpenFeature.setContext(AliceContext);
+    await OpenFeature.setProviderAndWait(provider);
+    const changed: string[] = [];
+    OpenFeature.getClient().addHandler(ProviderEvents.ConfigurationChanged, (details) => { changed.push(...(details?.flagsChanged ?? [])); });
+
+    // Act
+    events.event('ready', '{"version":1}');
+    events.event('changed', '{"version":2}');
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Assert
+    expect(changed).toEqual([CheckoutFlagKey]);
+    expect(OpenFeature.getClient().getBooleanValue(CheckoutFlagKey, false)).toBe(true);
   });
 });

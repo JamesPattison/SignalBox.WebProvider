@@ -24,7 +24,8 @@ import { SignalboxWebProvider } from '@pattisoft/signalbox-web-provider';
 const provider = new SignalboxWebProvider({
   baseUrl: 'http://localhost:5080',
   clientKey: 'dev-client-key',      // the environment's client key; the API also checks the page's origin
-  pollIntervalMs: 5_000,            // the demo polls every 5 s; the default is 60 s
+  streaming: true,                  // hear about changes as soon as they're saved
+  pollIntervalMs: 30_000,           // with streaming, polling is only the fallback; the default is 60 s
 });
 
 await OpenFeature.setProviderAndWait(provider, { targetingKey: user.id, country: user.country, plan: user.plan });
@@ -34,12 +35,24 @@ await OpenFeature.setProviderAndWait(provider, { targetingKey: user.id, country:
 | --- | --- | --- |
 | `baseUrl` | (required) | The Signalbox API |
 | `clientKey` | (required) | The environment's client key |
+| `streaming` | `false` | `true` opens a change stream (`GET /client/v1/stream`) and fetches as soon as a flag changes. See [Live updates](#live-updates). |
 | `pollIntervalMs` | `60000` | At least `1000`. The provider also refreshes when the tab becomes visible. |
 | `requestTimeoutMs` | `10000` | A request slower than this counts as failed |
 | `cacheNamespace` | `signalbox` | Prefix of the storage keys; set one per app if several share an origin |
 | `storage` | `localStorage` | `null` turns caching off |
 | `fetch` | global `fetch` | |
 | `document` | `document` | `null` turns refresh-on-focus off |
+
+### Live updates
+
+With `streaming: true` the provider keeps one stream open to the API. The stream carries only a "something changed" notice, never flag values: on each notice the provider fetches the values the usual way, so targeting stays on the server and the cache and `ConfigurationChanged` work exactly as with polling.
+
+- The stream sends the client key in the `X-Client-Key` header, never in the URL.
+- If the stream drops, the provider reconnects after 1 s, then 2, 4 and so on up to 30 s, and fetches once it's back in case it missed a change. If no data (not even the 15 s heartbeat) arrives for 45 s, it reconnects.
+- A `401` or `403` stops streaming for the life of the provider; polling carries on.
+- The stream is closed while the tab is hidden and reopened, with a fetch, when it's visible again.
+- A broken stream never changes the provider's status: only failed fetches make it `Stale` or `ERROR`.
+- Polling keeps running as the fallback, so changes still arrive (within `pollIntervalMs`) if a proxy blocks streaming responses.
 
 ### React
 
