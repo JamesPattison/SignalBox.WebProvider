@@ -1,0 +1,534 @@
+import { ErrorCode, ProviderEvents } from '@openfeature/web-sdk';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { contextFingerprint } from '../src/cache/contextFingerprint.js';
+import { SignalboxWebProvider } from '../src/SignalboxWebProvider.js';
+import type { SignalboxProviderOptions } from '../src/SignalboxProviderOptions.js';
+import { AliceContext, BobContext, DemoClientKey, LocalApiUrl } from './fakes/Contexts.js';
+import { FakeDocument } from './fakes/FakeDocument.js';
+import { FakeFetch } from './fakes/FakeFetch.js';
+import { MemoryStorage } from './fakes/MemoryStorage.js';
+
+/** The key of the boolean flag the tests read. */
+const CheckoutFlagKey = 'new-checkout';
+
+/** The poll interval the tests use, in milliseconds. */
+const PollMs = 5_000;
+
+/** An evaluate body serving `new-checkout` with the given value. */
+function checkoutBody(value: boolean, version = 1): unknown {
+  return { version, flags: { [CheckoutFlagKey]: { value, variant: value ? 'on' : 'off', reason: 'RULE_MATCH' } } };
+}
+
+/** The pieces one test drives the provider with. */
+interface Rig {
+  /** The fake network. */
+  fake: FakeFetch;
+  /** The fake localStorage. */
+  storage: MemoryStorage;
+  /** The fake document, for tab visibility. */
+  document: FakeDocument;
+  /** The provider under test. */
+  provider: SignalboxWebProvider;
+}
+
+function rig(overrides: Partial<SignalboxProviderOptions> = {}, storage = new MemoryStorage()): Rig {
+  const fake = new FakeFetch();
+  const document = new FakeDocument();
+  const provider = new SignalboxWebProvider({
+    baseUrl: LocalApiUrl, clientKey: DemoClientKey, pollIntervalMs: PollMs, storage, fetch: fake.fetch, document, ...overrides,
+  });
+  return { fake, storage, document, provider };
+}
+
+/** Resolves `new-checkout` with default false. The context is static, so the provider ignores the one passed per call. */
+function checkout(provider: SignalboxWebProvider): ReturnType<SignalboxWebProvider['resolveBooleanEvaluation']> {
+  return provider.resolveBooleanEvaluation(CheckoutFlagKey, false);
+}
+
+/** Records how often each provider event fires. */
+function recordEvents(provider: SignalboxWebProvider): { stale: number; ready: number; changed: string[][] } {
+  const seen = { stale: 0, ready: 0, changed: [] as string[][] };
+  provider.events.addHandler(ProviderEvents.Stale, () => { seen.stale += 1; });
+  provider.events.addHandler(ProviderEvents.Ready, () => { seen.ready += 1; });
+  provider.events.addHandler(ProviderEvents.ConfigurationChanged, (details) => { const keys: unknown = details?.flagsChanged; seen.changed.push(Array.isArray(keys) ? keys.map(String) : []); });
+  return seen;
+}
+
+describe('SignalboxWebProvider', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  describe('constructor', () => {
+    it('constructor_withEmptyClientKey_shouldThrowWithoutKeyInMessage', () => {
+      // Arrange
+      const options = { baseUrl: LocalApiUrl, clientKey: '' };
+
+      // Act
+      const create = (): SignalboxWebProvider => new SignalboxWebProvider(options);
+
+      // Assert
+      expect(create).toThrow(/clientKey/);
+    });
+
+    it('constructor_withBlankBaseUrl_shouldThrow', () => {
+      // Arrange
+      const options = { baseUrl: '  ', clientKey: DemoClientKey };
+
+      // Act
+      const create = (): SignalboxWebProvider => new SignalboxWebProvider(options);
+
+      // Assert
+      expect(create).toThrow(/baseUrl/);
+    });
+
+    it('constructor_withPollIntervalBelowOneSecond_shouldThrow', () => {
+      // Arrange
+      const options = { baseUrl: LocalApiUrl, clientKey: DemoClientKey, pollIntervalMs: 999 };
+
+      // Act
+      const create = (): SignalboxWebProvider => new SignalboxWebProvider(options);
+
+      // Assert
+      expect(create).toThrow(/pollIntervalMs/);
+    });
+
+    it('constructor_withInvalidOption_shouldNotEchoClientKey', () => {
+      // Arrange
+      const options = { baseUrl: LocalApiUrl, clientKey: DemoClientKey, pollIntervalMs: 1 };
+
+      // Act
+      const create = (): SignalboxWebProvider => new SignalboxWebProvider(options);
+
+      // Assert
+      expect(create).toThrow(expect.not.objectContaining({ message: expect.stringContaining(DemoClientKey) as unknown }) as Error);
+    });
+  });
+
+  describe('initialize', () => {
+    it('initialize_withFetchOk_shouldServeFetchedValues', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+      fake.json(200, checkoutBody(true), { ETag: '"v1"' });
+
+      // Act
+      await provider.initialize(AliceContext);
+
+      // Assert
+      expect(checkout(provider)).toEqual({ value: true, variant: 'on', reason: 'RULE_MATCH' });
+    });
+
+    it('initialize_withFetchFailingAndCachedFlags_shouldServeCachedValues', async () => {
+      // Arrange
+      const storage = new MemoryStorage();
+      const earlier = rig({}, storage);
+      earlier.fake.json(200, checkoutBody(true), { ETag: '"v1"' });
+      await earlier.provider.initialize(AliceContext);
+      await earlier.provider.onClose();
+      const { fake, provider } = rig({}, storage);
+      fake.json(503, { title: 'Service Unavailable' });
+
+      // Act
+      await provider.initialize(AliceContext);
+
+      // Assert
+      expect(checkout(provider)).toEqual({ value: true, variant: 'on', reason: 'CACHED' });
+    });
+
+    it('initialize_withCachedFlags_shouldSendCachedEtag', async () => {
+      // Arrange
+      const storage = new MemoryStorage();
+      const earlier = rig({}, storage);
+      earlier.fake.json(200, checkoutBody(true), { ETag: '"v1"' });
+      await earlier.provider.initialize(AliceContext);
+      await earlier.provider.onClose();
+      const { fake, provider } = rig({}, storage);
+      fake.empty(304, { ETag: '"v1"' });
+
+      // Act
+      await provider.initialize(AliceContext);
+
+      // Assert
+      expect(fake.requests[0]?.init.headers).toMatchObject({ 'If-None-Match': '"v1"' });
+      expect(checkout(provider)).toEqual({ value: true, variant: 'on', reason: 'RULE_MATCH' });
+    });
+
+    it('initialize_withFetchFailingAndNoCache_shouldReject', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+      fake.networkError();
+
+      // Act
+      const initializing = provider.initialize(AliceContext);
+
+      // Assert
+      await expect(initializing).rejects.toThrow('Signalbox: flags unavailable');
+      expect(checkout(provider)).toMatchObject({ value: false, errorCode: ErrorCode.FLAG_NOT_FOUND });
+    });
+
+    it('initialize_withoutTargetingKey_shouldNotFetchAndReturnTargetingKeyMissing', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+
+      // Act
+      await provider.initialize({ country: 'GB' });
+
+      // Assert
+      expect(fake.requests).toHaveLength(0);
+      expect(checkout(provider)).toEqual({ value: false, reason: 'ERROR', errorCode: ErrorCode.TARGETING_KEY_MISSING });
+    });
+
+    it('initialize_withFetchOk_shouldCacheUnderContextFingerprintOnly', async () => {
+      // Arrange
+      const { fake, storage, provider } = rig();
+      fake.json(200, checkoutBody(true), { ETag: '"v1"' });
+
+      // Act
+      await provider.initialize(AliceContext);
+
+      // Assert
+      const alice = await contextFingerprint(`${LocalApiUrl.replace(/\/+$/, '')}\n${DemoClientKey}`, AliceContext);
+      expect(storage.keys().sort()).toEqual([`signalbox:${alice}`, 'signalbox:current']);
+      expect(JSON.stringify([...storage.keys().map((key) => storage.getItem(key))])).not.toContain(DemoClientKey);
+    });
+  });
+
+  describe('outages', () => {
+    it('initialize_withFetchFailingAndCachedFlags_shouldEmitStaleOnceAfterLoad', async () => {
+      // Arrange
+      const storage = new MemoryStorage();
+      const earlier = rig({}, storage);
+      earlier.fake.json(200, checkoutBody(true), { ETag: '"v1"' });
+      await earlier.provider.initialize(AliceContext);
+      await earlier.provider.onClose();
+      const { fake, provider } = rig({}, storage);
+      fake.networkError().networkError().networkError();
+      const events = recordEvents(provider);
+
+      // Act
+      await provider.initialize(AliceContext);
+      await vi.advanceTimersByTimeAsync(PollMs * 2);
+
+      // Assert
+      expect(events).toEqual({ stale: 1, ready: 0, changed: [] });
+    });
+
+    it('onContextChange_afterErrorThenCachedUser_shouldEmitStaleNotStayInError', async () => {
+      // Arrange
+      const storage = new MemoryStorage();
+      const earlier = rig({}, storage);
+      earlier.fake.json(200, checkoutBody(true), { ETag: '"bob"' });
+      await earlier.provider.initialize(BobContext);
+      await earlier.provider.onClose();
+      const { fake, provider } = rig({}, storage);
+      fake.networkError().networkError();
+      await provider.initialize(AliceContext).catch(() => undefined);
+      const events = recordEvents(provider);
+
+      // Act
+      await provider.onContextChange(AliceContext, BobContext);
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Assert
+      expect(events.stale).toBe(1);
+      expect(checkout(provider)).toMatchObject({ value: true, reason: 'CACHED' });
+    });
+
+    it('initialize_withoutWebCrypto_shouldStillFetchAndPoll', async () => {
+      // Arrange
+      vi.stubGlobal('crypto', {});
+      const { fake, storage, provider } = rig();
+      fake.json(200, checkoutBody(true), { ETag: '"v1"' }).json(200, checkoutBody(false), { ETag: '"v2"' });
+
+      // Act
+      await provider.initialize(AliceContext);
+      await vi.advanceTimersByTimeAsync(PollMs);
+
+      // Assert
+      expect(fake.requests).toHaveLength(2);
+      expect(checkout(provider)).toMatchObject({ value: false });
+      expect(storage.keys()).toEqual([]);
+    });
+
+    it('initialize_withCacheFromOtherClientKey_shouldNotServeIt', async () => {
+      // Arrange
+      const storage = new MemoryStorage();
+      const earlier = rig({ clientKey: 'sbk_fake_dev_key' }, storage);
+      earlier.fake.json(200, checkoutBody(true), { ETag: '"v1"' });
+      await earlier.provider.initialize(AliceContext);
+      await earlier.provider.onClose();
+      const { fake, provider } = rig({ clientKey: 'sbk_fake_prod_key' }, storage);
+      fake.networkError();
+
+      // Act
+      const initializing = provider.initialize(AliceContext);
+
+      // Assert
+      await expect(initializing).rejects.toThrow('Signalbox: flags unavailable');
+    });
+  });
+
+  describe('polling', () => {
+    it('poll_afterInterval_shouldSendIfNoneMatchWithLastEtag', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+      fake.json(200, checkoutBody(true), { ETag: '"v1"' }).empty(304, { ETag: '"v1"' });
+      await provider.initialize(AliceContext);
+
+      // Act
+      await vi.advanceTimersByTimeAsync(PollMs);
+
+      // Assert
+      expect(fake.requests).toHaveLength(2);
+      expect(fake.requests[1]?.init.headers).toMatchObject({ 'If-None-Match': '"v1"' });
+    });
+
+    it('poll_withChangedValue_shouldEmitConfigurationChangedWithChangedKeys', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+      fake.json(200, checkoutBody(true), { ETag: '"v1"' }).json(200, checkoutBody(false, 2), { ETag: '"v2"' });
+      await provider.initialize(AliceContext);
+      const events = recordEvents(provider);
+
+      // Act
+      await vi.advanceTimersByTimeAsync(PollMs);
+
+      // Assert
+      expect(events.changed).toEqual([[CheckoutFlagKey]]);
+      expect(checkout(provider)).toEqual({ value: false, variant: 'off', reason: 'RULE_MATCH' });
+    });
+
+    it('poll_withSameValuesNewVersion_shouldNotEmit', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+      fake.json(200, checkoutBody(true, 1), { ETag: '"v1"' }).json(200, checkoutBody(true, 2), { ETag: '"v2"' });
+      await provider.initialize(AliceContext);
+      const events = recordEvents(provider);
+
+      // Act
+      await vi.advanceTimersByTimeAsync(PollMs);
+
+      // Assert
+      expect(events.changed).toEqual([]);
+    });
+
+    it('poll_withNotModified_shouldNotEmit', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+      fake.json(200, checkoutBody(true), { ETag: '"v1"' }).empty(304, { ETag: '"v1"' });
+      await provider.initialize(AliceContext);
+      const events = recordEvents(provider);
+
+      // Act
+      await vi.advanceTimersByTimeAsync(PollMs);
+
+      // Assert
+      expect(events).toEqual({ stale: 0, ready: 0, changed: [] });
+    });
+
+    it('poll_withFailure_shouldEmitStaleOnceAndKeepValues', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+      fake.json(200, checkoutBody(true), { ETag: '"v1"' }).networkError().json(503, {});
+      await provider.initialize(AliceContext);
+      const events = recordEvents(provider);
+
+      // Act
+      await vi.advanceTimersByTimeAsync(PollMs * 2);
+
+      // Assert
+      expect(events.stale).toBe(1);
+      expect(checkout(provider)).toEqual({ value: true, variant: 'on', reason: 'RULE_MATCH' });
+    });
+
+    it('poll_afterStaleThenOk_shouldEmitReady', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+      fake.json(200, checkoutBody(true), { ETag: '"v1"' }).networkError().empty(304, { ETag: '"v1"' });
+      await provider.initialize(AliceContext);
+      const events = recordEvents(provider);
+
+      // Act
+      await vi.advanceTimersByTimeAsync(PollMs * 2);
+
+      // Assert
+      expect(events).toEqual({ stale: 1, ready: 1, changed: [] });
+    });
+
+    it('poll_afterFailedInitializeThenOk_shouldEmitReadyAndChanged', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+      fake.networkError().json(200, checkoutBody(true), { ETag: '"v1"' });
+      await provider.initialize(AliceContext).catch(() => undefined);
+      const events = recordEvents(provider);
+
+      // Act
+      await vi.advanceTimersByTimeAsync(PollMs);
+
+      // Assert
+      expect(events).toEqual({ stale: 0, ready: 1, changed: [[CheckoutFlagKey]] });
+      expect(checkout(provider)).toMatchObject({ value: true });
+    });
+
+    it('visibilityChange_toVisible_shouldPollImmediately', async () => {
+      // Arrange
+      const { fake, document, provider } = rig();
+      fake.json(200, checkoutBody(true), { ETag: '"v1"' }).empty(304, { ETag: '"v1"' });
+      await provider.initialize(AliceContext);
+      document.hide();
+
+      // Act
+      document.show();
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Assert
+      expect(fake.requests).toHaveLength(2);
+    });
+
+    it('visibilityChange_toHidden_shouldNotPoll', async () => {
+      // Arrange
+      const { fake, document, provider } = rig();
+      fake.json(200, checkoutBody(true), { ETag: '"v1"' });
+      await provider.initialize(AliceContext);
+
+      // Act
+      document.hide();
+      await vi.advanceTimersByTimeAsync(0);
+
+      // Assert
+      expect(fake.requests).toHaveLength(1);
+    });
+
+    it('onClose_afterInitialize_shouldStopPollingAndWatching', async () => {
+      // Arrange
+      const { fake, document, provider } = rig();
+      fake.json(200, checkoutBody(true), { ETag: '"v1"' });
+      await provider.initialize(AliceContext);
+
+      // Act
+      await provider.onClose();
+      await vi.advanceTimersByTimeAsync(PollMs * 10);
+
+      // Assert
+      expect(fake.requests).toHaveLength(1);
+      expect(document.listenerCount).toBe(0);
+    });
+  });
+
+  describe('onContextChange', () => {
+    it('onContextChange_withNewUser_shouldServeNewUsersValues', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+      fake.json(200, checkoutBody(true), { ETag: '"alice"' }).json(200, checkoutBody(false), { ETag: '"bob"' });
+      await provider.initialize(AliceContext);
+
+      // Act
+      await provider.onContextChange(AliceContext, BobContext);
+
+      // Assert
+      expect(checkout(provider)).toEqual({ value: false, variant: 'off', reason: 'RULE_MATCH' });
+      expect(JSON.parse(fake.requests[1]?.init.body as string)).toEqual({ context: BobContext });
+    });
+
+    it('onContextChange_withNewUser_shouldFetchWithoutOldEtag', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+      fake.json(200, checkoutBody(true), { ETag: '"alice"' }).json(200, checkoutBody(false), { ETag: '"bob"' });
+      await provider.initialize(AliceContext);
+
+      // Act
+      await provider.onContextChange(AliceContext, BobContext);
+
+      // Assert
+      expect(fake.requests[1]?.init.headers).not.toHaveProperty('If-None-Match');
+    });
+
+    it('onContextChange_withRequestInFlight_shouldDiscardOldResponse', async () => {
+      // Arrange
+      const { fake, storage, provider } = rig();
+      const releaseAlice = fake.held(true);
+      fake.json(200, checkoutBody(false), { ETag: '"bob"' });
+      const initializing = provider.initialize(AliceContext);
+      await vi.waitFor(() => { expect(fake.requests).toHaveLength(1); });
+
+      // Act
+      await provider.onContextChange(AliceContext, BobContext);
+      releaseAlice(new Response(JSON.stringify(checkoutBody(true)), { status: 200, headers: { ETag: '"alice"' } }));
+      await initializing;
+
+      // Assert
+      expect(checkout(provider)).toEqual({ value: false, variant: 'off', reason: 'RULE_MATCH' });
+      const bob = await contextFingerprint(`${LocalApiUrl.replace(/\/+$/, '')}\n${DemoClientKey}`, BobContext);
+      expect(storage.keys().sort()).toEqual([`signalbox:${bob}`, 'signalbox:current']);
+    });
+
+    it('onContextChange_withFetchFailingAndNoCache_shouldRejectAndServeDefaults', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+      fake.json(200, checkoutBody(true), { ETag: '"alice"' }).networkError();
+      await provider.initialize(AliceContext);
+
+      // Act
+      const changing = provider.onContextChange(AliceContext, BobContext);
+
+      // Assert
+      await expect(changing).rejects.toThrow('Signalbox: flags unavailable');
+      expect(checkout(provider)).toMatchObject({ value: false, errorCode: ErrorCode.FLAG_NOT_FOUND });
+    });
+
+    it('onContextChange_toNoTargetingKey_shouldStopPolling', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+      fake.json(200, checkoutBody(true), { ETag: '"alice"' });
+      await provider.initialize(AliceContext);
+
+      // Act
+      await provider.onContextChange(AliceContext, {});
+      await vi.advanceTimersByTimeAsync(PollMs * 3);
+
+      // Assert
+      expect(fake.requests).toHaveLength(1);
+      expect(checkout(provider)).toMatchObject({ errorCode: ErrorCode.TARGETING_KEY_MISSING });
+    });
+  });
+
+  describe('resolving', () => {
+    it('resolveStringEvaluation_withStringFlag_shouldReturnValue', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+      fake.json(200, { version: 1, flags: { 'banner-text': { value: 'Hello GB', variant: 'gb', reason: 'RULE_MATCH' } } });
+      await provider.initialize(AliceContext);
+
+      // Act
+      const result = provider.resolveStringEvaluation('banner-text', 'Hello');
+
+      // Assert
+      expect(result).toEqual({ value: 'Hello GB', variant: 'gb', reason: 'RULE_MATCH' });
+    });
+
+    it('resolveNumberEvaluation_withNumberFlag_shouldReturnValue', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+      fake.json(200, { version: 1, flags: { 'page-size': { value: 25, variant: 'medium', reason: 'FALLTHROUGH' } } });
+      await provider.initialize(AliceContext);
+
+      // Act
+      const result = provider.resolveNumberEvaluation('page-size', 10);
+
+      // Assert
+      expect(result).toEqual({ value: 25, variant: 'medium', reason: 'FALLTHROUGH' });
+    });
+
+    it('resolveObjectEvaluation_withObjectFlag_shouldReturnValue', async () => {
+      // Arrange
+      const { fake, provider } = rig();
+      fake.json(200, { version: 1, flags: { theme: { value: { primary: '#036' }, variant: 'navy', reason: 'FALLTHROUGH' } } });
+      await provider.initialize(AliceContext);
+
+      // Act
+      const result = provider.resolveObjectEvaluation('theme', {});
+
+      // Assert
+      expect(result).toEqual({ value: { primary: '#036' }, variant: 'navy', reason: 'FALLTHROUGH' });
+    });
+  });
+});

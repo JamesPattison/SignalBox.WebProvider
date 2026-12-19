@@ -1,0 +1,20 @@
+{
+  "version": 5,
+  "flags": {
+    "banner-text": {
+      "value": "Welcome to Signalbox",
+      "variant": "default",
+      "reason": "FALLTHROUGH"
+    },
+    "beta-dashboard": {
+      "value": false,
+      "variant": "off",
+      "reason": "FALLTHROUGH"
+    },
+    "new-checkout": {
+      "value": true,
+      "variant": "on",
+      "reason": "FALLTHROUGH"
+    }
+  }
+}

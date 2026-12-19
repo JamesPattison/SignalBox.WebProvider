@@ -2,7 +2,7 @@
 
 Type: Story
 Points: 5
-Status: To Do
+Status: Done
 
 ## What changes and why
 
@@ -26,4 +26,13 @@ None (no server writes).
 
 ## Self-review
 
-(Copied from `.github/pull_request_template.md` when the Story finishes.)
+- [x] Typecheck and lint pass with zero warnings (`npm run typecheck`, `npm run lint`)
+- [x] All tests pass (`npm test`): 97/97 (resolution, HTTP, cache, polling, provider, SDK integration, contract)
+- [x] New behaviour has tests: every acceptance criterion above has at least one test; the stale-response guard was mutation-checked
+- [x] No secrets, client keys or real data; nothing logs a client key or context value (ESLint `no-console: error`; storage keys are hashes)
+- [x] `npm audit --omit=dev` reports no vulnerabilities
+- [x] New packages are permissive (MIT, BSD, Apache-2.0) and recorded in `THIRD_PARTY_NOTICES`: none added
+- [x] AGENTS.md conventions followed
+- [x] `CHANGELOG.md` updated
+
+Tested with `npm run check`, plus a live run of the built package through the OpenFeature SDK against the local API: turning `new-checkout` off arrived as `ConfigurationChanged` in under a second, a user switch refetched, `304` and the CORS preflight behaved. The contract fixture was captured from that API. A fresh whole-branch review found two Important issues (no Stale after a cached start-up; no requests without Web Crypto); both were fixed test-first, along with scoping the cache per environment.
