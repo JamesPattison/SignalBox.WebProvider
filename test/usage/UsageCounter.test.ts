@@ -20,6 +20,18 @@ describe('UsageCounter', () => {
     ]);
   });
 
+  it('caps a count at the API limit of 1,000,000', () => {
+    // Arrange
+    const counter = new UsageCounter();
+    counter.count('busy-flag', 0, 2_500_000);
+
+    // Act
+    const taken = counter.take();
+
+    // Assert
+    expect(taken).toEqual([{ key: 'busy-flag', variation: 0, count: 1_000_000 }]);
+  });
+
   it('take empties the counter', () => {
     // Arrange
     const counter = new UsageCounter();

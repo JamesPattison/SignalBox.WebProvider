@@ -6,6 +6,12 @@ All notable changes to `@pattisoft/signalbox-web-provider` are recorded here. Th
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-19
+
+### Fixed
+
+- A flag read more than 1,000,000 times between reports is reported as 1,000,000 instead of making the API refuse the whole report, which marked busy flags unused. (#0006)
+
 ## [0.3.0] - 2026-12-19
 
 ### Added

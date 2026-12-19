@@ -3,6 +3,9 @@ import type { UsageEntry } from './UsageEntry.js';
 /** The most distinct (flag, variation) pairs kept between reports; new pairs beyond it are dropped. */
 const MaxEntries = 1_000;
 
+/** The largest count the API accepts in one entry; a report with a larger one is refused whole. */
+const MaxCount = 1_000_000;
+
 /** Counts flag reads by flag and variation until the next report. Never holds context values. */
 export class UsageCounter {
   private readonly entries = new Map<string, UsageEntry>();
@@ -18,9 +21,9 @@ export class UsageCounter {
     }
   }
 
-  /** Returns every count and empties the counter. */
+  /** Returns every count, each capped at 1,000,000, and empties the counter. */
   take(): UsageEntry[] {
-    const taken = [...this.entries.values()];
+    const taken = [...this.entries.values()].map((entry) => ({ ...entry, count: Math.min(entry.count, MaxCount) }));
     this.entries.clear();
     return taken;
   }
