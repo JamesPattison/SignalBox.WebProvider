@@ -1,0 +1,47 @@
+{
+  "name": "@pattisoft/signalbox-web-provider",
+  "version": "0.0.0",
+  "description": "OpenFeature web provider for Signalbox, Pattisoft's self-hosted feature flag service.",
+  "license": "UNLICENSED",
+  "author": "Pattisoft",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.12"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run",
+    "audit": "npm audit --omit=dev --audit-level=moderate",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run audit"
+  },
+  "peerDependencies": {
+    "@openfeature/web-sdk": "^1.10.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.5",
+    "@openfeature/core": "1.12.0",
+    "@openfeature/web-sdk": "1.10.0",
+    "eslint": "9.39.5",
+    "globals": "17.15.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "vitest": "5.1.2"
+  }
+}

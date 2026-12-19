@@ -1,0 +1,28 @@
+# Publishes the package to GitHub Packages when a version tag is pushed.
+# Not in use: the product is local-only and nothing is published (AGENTS.md › Environments).
+name: publish
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://npm.pkg.github.com
+          scope: '@pattisoft'
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - run: npm publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

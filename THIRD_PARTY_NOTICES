@@ -1,0 +1,53 @@
+@pattisoft/signalbox-web-provider — third-party notices
+=======================================================
+
+This package is proprietary software (see LICENSE). It has no runtime
+dependencies. It is used together with the OpenFeature web SDK, which the
+application installs (a peer dependency). Packages used only to build and
+test are marked [dev]; they are not shipped.
+
+Development tools pull in further packages transitively. Every one is under
+MIT, ISC, Apache-2.0, BSD-2-Clause, BSD-3-Clause or BlueOak-1.0.0, except
+argparse (Python-2.0, a permissive licence) and lightningcss (MPL-2.0), both
+build-time only and never shipped.
+
+--------------------------------------------------------------------------------
+@openfeature/web-sdk (peer dependency; also [dev])
+  Licence:   Apache-2.0
+  Copyright: OpenFeature Authors
+  Project:   https://github.com/open-feature/js-sdk
+
+@openfeature/core (peer dependency of @openfeature/web-sdk; also [dev])
+  Licence:   Apache-2.0
+  Copyright: OpenFeature Authors
+  Project:   https://github.com/open-feature/js-sdk
+
+@eslint/js [dev]
+  Licence:   MIT
+  Copyright: Copyright OpenJS Foundation and other contributors
+  Project:   https://github.com/eslint/eslint
+
+eslint [dev]
+  Licence:   MIT
+  Copyright: Copyright OpenJS Foundation and other contributors
+  Project:   https://github.com/eslint/eslint
+
+globals [dev]
+  Licence:   MIT
+  Copyright: Copyright (c) Sindre Sorhus
+  Project:   https://github.com/sindresorhus/globals
+
+typescript [dev]
+  Licence:   Apache-2.0
+  Copyright: Copyright (c) Microsoft Corporation
+  Project:   https://github.com/microsoft/TypeScript
+
+typescript-eslint [dev]
+  Licence:   MIT
+  Copyright: Copyright (c) 2019 typescript-eslint and other contributors
+  Project:   https://github.com/typescript-eslint/typescript-eslint
+
+vitest [dev]
+  Licence:   MIT
+  Copyright: Copyright (c) 2021-Present VoidZero Inc. and Vitest contributors
+  Project:   https://github.com/vitest-dev/vitest
