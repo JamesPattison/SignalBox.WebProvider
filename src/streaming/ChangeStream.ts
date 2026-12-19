@@ -30,6 +30,7 @@ export class ChangeStream {
   private retryTimer: ReturnType<typeof setTimeout> | undefined;
   private silenceTimer: ReturnType<typeof setTimeout> | undefined;
   private running = false;
+  private refused = false;
   private seenReady = false;
 
   constructor(
@@ -40,9 +41,9 @@ export class ChangeStream {
     private readonly timing: ChangeStreamTiming = { silenceMs: 45_000 },
   ) {}
 
-  /** Opens the stream, unless it is already running. */
+  /** Opens the stream, unless it is already running or the API refused the key (that lasts for good). */
   start(): void {
-    if (this.running) {
+    if (this.running || this.refused) {
       return;
     }
 
@@ -69,6 +70,7 @@ export class ChangeStream {
     }
 
     if (ending === 'refused') {
+      this.refused = true;
       this.stop();
       return;
     }

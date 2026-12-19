@@ -686,6 +686,25 @@ describe('SignalboxWebProvider streaming', () => {
     await provider.onClose();
   });
 
+  it('streaming_on401ThenTabShownAgain_shouldNotOpenStreamAgain', async () => {
+    // Arrange
+    const { fake, provider, document } = rig({ streaming: true, pollIntervalMs: NoTimedPoll });
+    fake.streamStatus(401).stream(new FakeEventStream()).json(200, checkoutBody(false)).empty(304);
+    await provider.initialize(AliceContext);
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Act
+    document.hide();
+    await vi.advanceTimersByTimeAsync(0);
+    document.show();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Assert
+    expect(fake.streamRequests).toHaveLength(1);
+    expect(fake.evaluateRequests).toHaveLength(2);
+    await provider.onClose();
+  });
+
   it('streaming_whenStreamEnds_shouldReconnectWithBackoffAndPoll', async () => {
     // Arrange
     const first = new FakeEventStream();

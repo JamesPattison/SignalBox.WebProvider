@@ -6,6 +6,12 @@ All notable changes to `@pattisoft/signalbox-web-provider` are recorded here. Th
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-19
+
+### Fixed
+
+- #0004 A `401` or `403` on the change stream now stops streaming for the life of the provider, as documented; before, showing the tab again opened the stream again.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added
