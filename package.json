@@ -1,6 +1,6 @@
 {
   "name": "@pattisoft/signalbox-web-provider",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "OpenFeature web provider for Signalbox, Pattisoft's self-hosted feature flag service.",
   "license": "UNLICENSED",
   "author": "Pattisoft",

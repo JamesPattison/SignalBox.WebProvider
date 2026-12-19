@@ -14,6 +14,8 @@ import type { FlagType } from './resolution/FlagType.js';
 import { resolveFlag } from './resolution/resolveFlag.js';
 import type { SignalboxProviderOptions } from './SignalboxProviderOptions.js';
 import { ChangeStream } from './streaming/ChangeStream.js';
+import { UsageCounter } from './usage/UsageCounter.js';
+import { UsageSender } from './usage/UsageSender.js';
 
 /** The message of the error raised when neither the API nor the cache has values for the context. */
 const UnavailableMessage = 'Signalbox: flags unavailable';
@@ -35,6 +37,8 @@ export class SignalboxWebProvider implements Provider {
   private readonly visibility: VisibilitySource | null;
   private readonly stream: ChangeStream | null;
   private readonly cacheScope: string;
+  private readonly usageCounter = new UsageCounter();
+  private readonly usage: UsageSender | null;
   private current = new ContextSession({});
   private health: Health = 'ok';
   private stopWatching: () => void = () => undefined;
@@ -46,13 +50,17 @@ export class SignalboxWebProvider implements Provider {
     this.poller = new Poller(resolved.pollIntervalMs);
     this.visibility = resolved.document;
     this.cacheScope = `${resolved.baseUrl}\n${resolved.clientKey}`;
+    this.usage = resolved.usage
+      ? new UsageSender(resolved.baseUrl, resolved.clientKey, resolved.fetch, this.usageCounter, resolved.usageIntervalMs, resolved.requestTimeoutMs)
+      : null;
     this.stream = resolved.streaming ? this.createStream(resolved.baseUrl, resolved.clientKey, resolved.fetch) : null;
   }
 
   /** Serves cached values at once, then the API's; rejects only when neither has values for the context. */
   async initialize(context: EvaluationContext = {}): Promise<void> {
     this.stopWatching();
-    this.stopWatching = watchVisibility(this.visibility, () => { this.onVisible(); }, () => { this.stream?.stop(); });
+    this.stopWatching = watchVisibility(this.visibility, () => { this.onVisible(); }, () => { this.onHidden(); });
+    this.usage?.start();
     if (this.visibility === null || this.visibility.visibilityState === 'visible') {
       this.stream?.start();
     }
@@ -65,13 +73,14 @@ export class SignalboxWebProvider implements Provider {
     await this.switchTo(newContext);
   }
 
-  /** Stops polling, streaming and watching, and cancels any request in flight. */
-  onClose(): Promise<void> {
+  /** Stops polling, streaming and watching, cancels any request in flight, and reports usage one last time. */
+  async onClose(): Promise<void> {
     this.stream?.stop();
     this.endSession();
     this.stopWatching();
     this.stopWatching = () => undefined;
-    return Promise.resolve();
+    this.usage?.stop();
+    await this.usage?.sendNow({ keepalive: true });
   }
 
   resolveBooleanEvaluation(flagKey: string, defaultValue: boolean): ResolutionDetails<boolean> {
@@ -96,6 +105,12 @@ export class SignalboxWebProvider implements Provider {
     return new ChangeStream(`${baseUrl}/client/v1/stream`, clientKey, fetchFn, { onChange: pollNow, onReconnected: pollNow });
   }
 
+  /** The page may be closing: report usage now, in a request that outlives the page. */
+  private onHidden(): void {
+    this.stream?.stop();
+    void this.usage?.sendNow({ keepalive: true });
+  }
+
   private onVisible(): void {
     this.poller.triggerNow();
     this.stream?.start();
@@ -107,7 +122,19 @@ export class SignalboxWebProvider implements Provider {
       return { value: defaultValue, reason: StandardResolutionReasons.ERROR, errorCode: ErrorCode.TARGETING_KEY_MISSING };
     }
 
-    return resolveFlag(session.flags, flagKey, defaultValue, type, session.cached);
+    const result = resolveFlag(session.flags, flagKey, defaultValue, type, session.cached);
+    this.countUsage(session, flagKey, result);
+    return result;
+  }
+
+  /** Counts a read of a flag the session holds; a default served counts as variation null. */
+  private countUsage(session: ContextSession, flagKey: string, result: ResolutionDetails<JsonValue>): void {
+    if (this.usage === null || !Object.hasOwn(session.flags, flagKey)) {
+      return;
+    }
+
+    const index = result.errorCode === undefined ? session.flags[flagKey]?.variationIndex : undefined;
+    this.usageCounter.count(flagKey, index ?? null);
   }
 
   private async switchTo(context: EvaluationContext): Promise<void> {

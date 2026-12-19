@@ -10,4 +10,6 @@ export interface WireFlag {
   reason: string;
   /** For ERROR only: PARSE_ERROR, FLAG_NOT_FOUND or GENERAL. */
   errorCode?: string;
+  /** The served variation's index (API 0.8.0 and later); absent on error and in values cached by older providers. */
+  variationIndex?: number;
 }

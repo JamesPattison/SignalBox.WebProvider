@@ -42,6 +42,8 @@ await OpenFeature.setProviderAndWait(provider, { targetingKey: user.id, country:
 | `storage` | `localStorage` | `null` turns caching off |
 | `fetch` | global `fetch` | |
 | `document` | `document` | `null` turns refresh-on-focus off |
+| `usage` | `true` | Report how often each flag is read. See [Usage](#usage). `false` sends nothing. |
+| `usageIntervalMs` | `60000` | At least `1000`. How often usage is reported. |
 
 ### Live updates
 
@@ -53,6 +55,15 @@ With `streaming: true` the provider keeps one stream open to the API. The stream
 - The stream is closed while the tab is hidden and reopened, with a fetch, when it's visible again.
 - A broken stream never changes the provider's status: only failed fetches make it `Stale` or `ERROR`.
 - Polling keeps running as the fallback, so changes still arrive (within `pollIntervalMs`) if a proxy blocks streaming responses.
+
+### Usage
+
+The provider counts each read of a flag it holds, by flag and served variation, and reports the counts to `POST /client/v1/usage`: every `usageIntervalMs`, when the tab is hidden (in a `keepalive` request that outlives the page) and on `onClose`. The admin uses them to show which flags are still read and which only ever serve one value.
+
+- Counts only: no context, no user keys, no values.
+- Reads of flags the provider doesn't hold, or before it has values, aren't counted. A served default (type mismatch or server error) counts as no variation.
+- At most 1,000 distinct (flag, variation) pairs are kept between reports.
+- A network error or `5xx` keeps the counts for the next report; a `4xx` drops them.
 
 ### React
 

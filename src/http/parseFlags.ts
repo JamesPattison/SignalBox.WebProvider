@@ -14,7 +14,8 @@ function isWireFlag(entry: unknown): boolean {
   return isRecord(entry)
     && typeof entry['reason'] === 'string'
     && isOptionalString(entry['variant'])
-    && isOptionalString(entry['errorCode']);
+    && isOptionalString(entry['errorCode'])
+    && (entry['variationIndex'] === undefined || Number.isInteger(entry['variationIndex']));
 }
 
 function isOptionalString(value: unknown): boolean {

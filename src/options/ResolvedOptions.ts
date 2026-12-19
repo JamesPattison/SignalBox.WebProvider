@@ -18,6 +18,10 @@ export interface ResolvedOptions {
   fetch: typeof fetch;
   /** Whether to listen to the change stream. */
   streaming: boolean;
+  /** Whether to report flag usage. */
+  usage: boolean;
+  /** The usage report interval, in milliseconds. */
+  usageIntervalMs: number;
   /** The visibility source, or null for none. */
   document: VisibilitySource | null;
 }

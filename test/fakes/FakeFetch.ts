@@ -16,13 +16,22 @@ type Reply = (signal: AbortSignal | undefined) => Promise<Response>;
  * (`…/client/v1/stream`) take their replies from a queue of their own, so they can interleave with evaluate calls.
  */
 export class FakeFetch {
-  /** Every call, in order. */
+  /** Every call, in order, except usage reports. */
   readonly requests: RecordedRequest[] = [];
+  /** Every usage report (`…/client/v1/usage`), in order. These answer 202 unless a reply is queued. */
+  readonly usageRequests: RecordedRequest[] = [];
+  private readonly usageReplies: Reply[] = [];
   private readonly replies: Reply[] = [];
   private readonly streamReplies: Reply[] = [];
 
   /** The function to inject as `fetch`. */
   readonly fetch: typeof fetch = (input, init = {}) => {
+    if (String(input instanceof Request ? input.url : input).endsWith('/client/v1/usage')) {
+      this.usageRequests.push({ url: input instanceof Request ? input.url : String(input), init });
+      const usageReply = this.usageReplies.shift();
+      return usageReply === undefined ? Promise.resolve(new Response(null, { status: 202 })) : usageReply(init.signal ?? undefined);
+    }
+
     this.requests.push({ url: input instanceof Request ? input.url : String(input), init });
     const queue = String(input instanceof Request ? input.url : input).endsWith('/client/v1/stream') ? this.streamReplies : this.replies;
     const reply = queue.shift();
@@ -90,6 +99,23 @@ export class FakeFetch {
       }
     }));
     return (response) => { release(response); };
+  }
+
+  /** Queues a status for the next usage report. */
+  usageStatus(status: number): this {
+    this.usageReplies.push(() => Promise.resolve(new Response(null, { status })));
+    return this;
+  }
+
+  /** Queues a network failure for the next usage report. */
+  usageNetworkError(): this {
+    this.usageReplies.push(() => Promise.reject(new TypeError('Failed to fetch')));
+    return this;
+  }
+
+  /** The usage reports' bodies, parsed. */
+  get usageBodies(): { flags: { key: string; variation: number | null; count: number }[] }[] {
+    return this.usageRequests.map((request) => JSON.parse(request.init.body as string) as { flags: { key: string; variation: number | null; count: number }[] });
   }
 
   private respond(response: Response): this {

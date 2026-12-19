@@ -21,6 +21,13 @@ export interface SignalboxProviderOptions {
    * the fallback, so set `pollIntervalMs` longer (for example 30,000). The stream is closed while the tab is hidden.
    */
   streaming?: boolean;
+  /**
+   * Report how often each flag is read, so the admin can show flags nobody reads any more. Counts only, never context.
+   * Default `true`.
+   */
+  usage?: boolean;
+  /** How often to report usage, in milliseconds. Default 60,000; at least 1,000. */
+  usageIntervalMs?: number;
   /** Where to watch tab visibility. Default `document`; `null` turns refresh-on-focus off. */
   document?: VisibilitySource | null;
 }

@@ -8,6 +8,9 @@ const DefaultPollIntervalMs = 60_000;
 /** The shortest poll interval allowed. */
 const MinPollIntervalMs = 1_000;
 
+/** The default usage report interval. */
+const DefaultUsageIntervalMs = 60_000;
+
 /** The default request timeout. */
 const DefaultRequestTimeoutMs = 10_000;
 
@@ -22,6 +25,8 @@ export function resolveOptions(options: SignalboxProviderOptions): ResolvedOptio
     storage: options.storage === undefined ? defaultStorage() : options.storage,
     fetch: options.fetch ?? defaultFetch(),
     streaming: options.streaming === true,
+    usage: options.usage !== false,
+    usageIntervalMs: requireAtLeast(options.usageIntervalMs ?? DefaultUsageIntervalMs, MinPollIntervalMs, 'usageIntervalMs'),
     document: options.document === undefined ? defaultDocument() : options.document,
   };
 }

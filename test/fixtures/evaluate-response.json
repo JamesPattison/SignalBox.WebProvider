@@ -4,17 +4,20 @@
     "banner-text": {
       "value": "Welcome to Signalbox",
       "variant": "default",
-      "reason": "FALLTHROUGH"
+      "reason": "FALLTHROUGH",
+      "variationIndex": 0
     },
     "beta-dashboard": {
       "value": false,
       "variant": "off",
-      "reason": "FALLTHROUGH"
+      "reason": "FALLTHROUGH",
+      "variationIndex": 1
     },
     "new-checkout": {
       "value": true,
       "variant": "on",
-      "reason": "FALLTHROUGH"
+      "reason": "FALLTHROUGH",
+      "variationIndex": 0
     }
   }
 }

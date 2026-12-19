@@ -6,6 +6,12 @@ All notable changes to `@pattisoft/signalbox-web-provider` are recorded here. Th
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-19
+
+### Added
+
+- #0005 Flag usage: the provider counts reads by flag and served variation and reports them to `POST /client/v1/usage` every `usageIntervalMs` (default 60,000), when the tab is hidden and on `onClose`. Counts only, never context; at most 1,000 pairs; kept on network errors and `5xx`, dropped on `4xx`. `usage: false` turns it off. Evaluate responses' `variationIndex` is read when present (API 0.8.0).
+
 ## [0.2.1] - 2026-12-19
 
 ### Fixed

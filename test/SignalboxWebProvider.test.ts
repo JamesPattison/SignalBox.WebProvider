@@ -760,3 +760,140 @@ describe('SignalboxWebProvider streaming', () => {
     expect(fake.streamRequests).toHaveLength(1);
   });
 });
+
+describe('SignalboxWebProvider usage', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  /** An evaluate body serving `new-checkout` on (variation 0) and a string flag. */
+  const IndexedBody = {
+    version: 1,
+    flags: {
+      [CheckoutFlagKey]: { value: true, variant: 'on', reason: 'RULE_MATCH', variationIndex: 0 },
+      'banner-text': { value: 'Hello', variant: 'default', reason: 'FALLTHROUGH', variationIndex: 1 },
+    },
+  };
+
+  it('usage_shouldCountReadsAndSendOnTheInterval', async () => {
+    // Arrange
+    const { fake, provider } = rig({ usageIntervalMs: 10_000, pollIntervalMs: 600_000 });
+    fake.json(200, IndexedBody);
+    await provider.initialize(AliceContext);
+    checkout(provider);
+    checkout(provider);
+    provider.resolveStringEvaluation('banner-text', 'x');
+
+    // Act
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    // Assert
+    expect(fake.usageBodies).toEqual([{ flags: [
+      { key: CheckoutFlagKey, variation: 0, count: 2 },
+      { key: 'banner-text', variation: 1, count: 1 },
+    ] }]);
+    await provider.onClose();
+  });
+
+  it('usage_shouldCountATypeMismatchAsNullVariation', async () => {
+    // Arrange
+    const { fake, provider } = rig({ usageIntervalMs: 10_000, pollIntervalMs: 600_000 });
+    fake.json(200, IndexedBody);
+    await provider.initialize(AliceContext);
+
+    // Act
+    provider.resolveNumberEvaluation(CheckoutFlagKey, 0);
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    // Assert
+    expect(fake.usageBodies).toEqual([{ flags: [{ key: CheckoutFlagKey, variation: null, count: 1 }] }]);
+    await provider.onClose();
+  });
+
+  it('usage_shouldNotCountUnknownFlagsOrReadsBeforeReady', async () => {
+    // Arrange
+    const { fake, provider } = rig({ usageIntervalMs: 10_000, pollIntervalMs: 600_000 });
+    fake.json(200, IndexedBody);
+    checkout(provider);
+    await provider.initialize(AliceContext);
+
+    // Act
+    provider.resolveBooleanEvaluation('no-such-flag', false);
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    // Assert
+    expect(fake.usageRequests).toHaveLength(0);
+    await provider.onClose();
+  });
+
+  it('usage_shouldFlushWithKeepaliveWhenThePageIsHidden', async () => {
+    // Arrange
+    const { fake, document, provider } = rig({ pollIntervalMs: 600_000 });
+    fake.json(200, IndexedBody);
+    await provider.initialize(AliceContext);
+    checkout(provider);
+
+    // Act
+    document.hide();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Assert
+    expect(fake.usageRequests).toHaveLength(1);
+    expect(fake.usageRequests[0]?.init.keepalive).toBe(true);
+    await provider.onClose();
+  });
+
+  it('usage_shouldFlushOnClose', async () => {
+    // Arrange
+    const { fake, provider } = rig({ pollIntervalMs: 600_000 });
+    fake.json(200, IndexedBody);
+    await provider.initialize(AliceContext);
+    checkout(provider);
+
+    // Act
+    await provider.onClose();
+
+    // Assert
+    expect(fake.usageBodies).toEqual([{ flags: [{ key: CheckoutFlagKey, variation: 0, count: 1 }] }]);
+  });
+
+  it('usage_cachedValuesWithoutIndex_shouldCountNull', async () => {
+    // Arrange
+    const { fake, provider } = rig({ pollIntervalMs: 600_000 });
+    fake.json(200, checkoutBody(true));
+    await provider.initialize(AliceContext);
+    checkout(provider);
+
+    // Act
+    await provider.onClose();
+
+    // Assert
+    expect(fake.usageBodies).toEqual([{ flags: [{ key: CheckoutFlagKey, variation: null, count: 1 }] }]);
+  });
+
+  it('usage_false_shouldSendNothing', async () => {
+    // Arrange
+    const { fake, document, provider } = rig({ usage: false, usageIntervalMs: 10_000, pollIntervalMs: 600_000 });
+    fake.json(200, IndexedBody);
+    await provider.initialize(AliceContext);
+    checkout(provider);
+
+    // Act
+    await vi.advanceTimersByTimeAsync(30_000);
+    document.hide();
+    await provider.onClose();
+
+    // Assert
+    expect(fake.usageRequests).toHaveLength(0);
+  });
+
+  it('constructor_withUsageIntervalBelowOneSecond_shouldThrow', () => {
+    // Arrange
+    const options = { baseUrl: LocalApiUrl, clientKey: DemoClientKey, usageIntervalMs: 999 };
+
+    // Act
+    const create = (): SignalboxWebProvider => new SignalboxWebProvider(options);
+
+    // Assert
+    expect(create).toThrow(/usageIntervalMs/);
+  });
+});
