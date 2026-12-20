@@ -4,6 +4,10 @@
   "description": "OpenFeature web provider for Signalbox, Pattisoft's self-hosted feature flag service.",
   "license": "UNLICENSED",
   "author": "Pattisoft",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JamesPattison/SignalBox.WebProvider.git"
+  },
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -22,7 +26,8 @@
     "node": ">=22.12"
   },
   "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
